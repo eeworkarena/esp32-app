@@ -13,12 +13,18 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - uses: android-actions/setup-android@v3
       - name: Build web app and APK
         working-directory: esp32-text-app
         run: |
-          npm ci
+          npm ci --ignore-scripts
+          M=public/models/trocr-small-handwritten
+          mkdir -p $M/onnx public/ort
+          for f in config.json generation_config.json preprocessor_config.json special_tokens_map.json tokenizer.json tokenizer_config.json onnx/encoder_model_quantized.onnx onnx/decoder_model_merged_quantized.onnx; do
+            curl -fL --retry 3 -o $M/$f https://huggingface.co/Xenova/trocr-small-handwritten/resolve/main/$f
+          done
+          cp node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.mjs node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.wasm public/ort/
           npm run build
+          rm -f dist/assets/ort-*.wasm   # unused copy; the app loads /ort/
           npx cap sync android
           cd android
           chmod +x gradlew

@@ -2,6 +2,7 @@ package com.esp32.textreader;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Rect;
 import android.util.Base64;
 import androidx.annotation.NonNull;
 import com.getcapacitor.JSArray;
@@ -75,11 +76,21 @@ public class NativeOcrPlugin extends Plugin {
                         ret.put("text", fullText != null ? fullText.trim() : "");
 
                         JSArray linesArr = new JSArray();
+                        JSArray boxesArr = new JSArray();
                         List<Float> confList = new ArrayList<>();
 
                         for (Text.TextBlock block : visionText.getTextBlocks()) {
                             for (Text.Line line : block.getLines()) {
                                 linesArr.put(line.getText());
+                                Rect r = line.getBoundingBox();
+                                if (r != null) {
+                                    JSObject box = new JSObject();
+                                    box.put("x", Math.max(0, r.left));
+                                    box.put("y", Math.max(0, r.top));
+                                    box.put("w", r.width());
+                                    box.put("h", r.height());
+                                    boxesArr.put(box);
+                                }
                                 Float lineConf = line.getConfidence();
                                 if (lineConf != null && lineConf > 0) {
                                     confList.add(lineConf);
@@ -98,6 +109,7 @@ public class NativeOcrPlugin extends Plugin {
 
                         ret.put("confidence", avgConf);
                         ret.put("lines", linesArr);
+                        ret.put("boxes", boxesArr);
                         ret.put("blocksCount", visionText.getTextBlocks().size());
                         call.resolve(ret);
                     }

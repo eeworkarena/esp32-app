@@ -328,7 +328,15 @@
           <div class="form-group">
             <label for="input-gemini-key">Gemini API Key (optional)</label>
             <input type="password" id="input-gemini-key" class="form-control" placeholder="Paste your key" autocomplete="off" />
-            <span class="help-text">With a key, <strong>Handwritten</strong> mode sends the photo to Google (needs mobile data). Leave empty to stay offline.</span>
+            <span class="help-text">With a key, <strong>Gemini is always tried first</strong> (needs internet). Offline engines are used only if it fails.</span>
+          </div>
+
+          <div class="form-group">
+            <label for="input-offline-engine">Offline Handwriting Engine</label>
+            <select id="input-offline-engine" class="form-control">
+              <option value="trocr">TrOCR (handwriting, slower, English)</option>
+              <option value="mlkit">ML Kit (fast)</option>
+            </select>
           </div>
 
           <div class="form-group">

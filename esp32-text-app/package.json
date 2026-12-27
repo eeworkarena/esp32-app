@@ -19,6 +19,7 @@
     "@capacitor/ios": "^8.5.2",
     "@capacitor/preferences": "^8.0.1",
     "@capacitor/toast": "^8.0.1",
+    "@huggingface/transformers": "4.3.2",
     "tesseract.js": "^7.0.0"
   },
   "devDependencies": {

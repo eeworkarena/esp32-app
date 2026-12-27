@@ -1,6 +1,7 @@
 import { createWorker } from 'tesseract.js';
 import { Clipboard } from '@capacitor/clipboard';
 import { CapacitorHttp, Capacitor, registerPlugin } from '@capacitor/core';
+import { readWithTrocr } from './trocr.js';
 
 // Register Native Google ML Kit plugin
 const NativeOcr = registerPlugin('NativeOcr');
@@ -12,6 +13,7 @@ const config = {
   previewRes: localStorage.getItem('esp32_preview_res') || '/cam-mid.jpg',
   captureEndpoint: localStorage.getItem('esp32_capture_endpoint') || '/capture.jpg',
   geminiKey: localStorage.getItem('gemini_api_key') || '',
+  offlineEngine: localStorage.getItem('offline_engine') || 'trocr',
   streamIntervalMs: 30
 };
 
@@ -36,6 +38,7 @@ const el = {
   settingsModal: document.getElementById('settings-modal'),
   btnCloseSettings: document.getElementById('btn-close-settings'),
   btnSaveSettings: document.getElementById('btn-save-settings'),
+  inputOfflineEngine: document.getElementById('input-offline-engine'),
   inputGeminiKey: document.getElementById('input-gemini-key'),
   inputEspIp: document.getElementById('input-esp-ip'),
   inputPreviewRes: document.getElementById('input-preview-res'),
@@ -149,6 +152,7 @@ function updateModeButtons() {
 function initSettingsUI() {
   el.inputEspIp.value = config.espIp;
   el.inputGeminiKey.value = config.geminiKey;
+  el.inputOfflineEngine.value = config.offlineEngine;
   el.inputPreviewRes.value = config.previewRes;
   el.inputCaptureEndpoint.value = config.captureEndpoint;
 }
@@ -162,6 +166,8 @@ function saveSettings() {
   config.espIp = newIp;
   config.geminiKey = el.inputGeminiKey.value.trim();
   localStorage.setItem('gemini_api_key', config.geminiKey);
+  config.offlineEngine = el.inputOfflineEngine.value;
+  localStorage.setItem('offline_engine', config.offlineEngine);
   config.previewRes = el.inputPreviewRes.value;
   config.captureEndpoint = el.inputCaptureEndpoint.value;
 
@@ -691,8 +697,8 @@ async function processImageForOcr(blob, sourceLabel = 'ESP32 Camera') {
     const isNative = Capacitor.isNativePlatform();
     let nativeSuccess = false;
 
-    // Gemini (online) when an API key is saved; otherwise the offline engines below
-    if (Capacitor.getPlatform() === 'android' && currentOcrMode === 'handwriting' && config.geminiKey) {
+    // Gemini has the highest priority in every mode; offline engines are only the backup
+    if (Capacitor.getPlatform() === 'android' && config.geminiKey) {
       try {
         updateOcrProgress('Asking Gemini...', 40);
         const base64Data = await toJpegForUpload(blob);
@@ -704,6 +710,31 @@ async function processImageForOcr(blob, sourceLabel = 'ESP32 Camera') {
         }
       } catch (geminiErr) {
         showToast(`${geminiErr.message || geminiErr}. Using offline reader.`, 'danger');
+      }
+    }
+
+    // Offline handwriting: TrOCR reads the lines that ML Kit finds
+    if (!nativeSuccess && Capacitor.getPlatform() === 'android' && currentOcrMode === 'handwriting' && config.offlineEngine === 'trocr') {
+      try {
+        updateOcrProgress('Finding text lines...', 20);
+        const photo = await toJpegForUpload(blob);
+        let boxes = [];
+        try {
+          boxes = (await NativeOcr.recognizeText({ base64: photo })).boxes;
+        } catch (boxErr) {
+          console.warn('Line finding failed:', boxErr);
+        }
+        updateOcrProgress('Loading TrOCR...', 30);
+        const text = await readWithTrocr(photo, boxes, (n, total) => {
+          updateOcrProgress(`TrOCR reading line ${n} of ${total}...`, Math.round(30 + (65 * n) / total));
+        });
+        if (text) {
+          bestText = text;
+          engineUsed = 'TrOCR (Offline)';
+          nativeSuccess = true;
+        }
+      } catch (trocrErr) {
+        showToast(`TrOCR failed: ${trocrErr.message || trocrErr}. Using ML Kit.`, 'danger');
       }
     }
 
@@ -793,8 +824,8 @@ async function processImageForOcr(blob, sourceLabel = 'ESP32 Camera') {
 
     // Populate results
     el.resultTextarea.value = bestText || '(No clear text detected. Check camera focus and lighting)';
-    const isGemini = engineUsed.startsWith('Gemini');
-    updateStats(bestText, isGemini ? undefined : confidence);
+    const noScore = engineUsed.startsWith('Gemini') || engineUsed.startsWith('TrOCR');
+    updateStats(bestText, noScore ? undefined : confidence);
 
     // Switch to Text tab
     switchTab('text');
@@ -809,8 +840,8 @@ async function processImageForOcr(blob, sourceLabel = 'ESP32 Camera') {
       preview: currentCapturedUrl
     });
 
-    if (isGemini) {
-      showToast('Read with Gemini', 'success');
+    if (noScore && bestText) {
+      showToast(`Read with ${engineUsed}`, 'success');
     } else if (bestText && confidence >= 40) {
       showToast(`Recognized with ${engineUsed}! (${confidence}% confidence)`, 'success');
     } else if (bestText) {
@@ -1029,7 +1060,7 @@ function renderHistory() {
   el.historyList.innerHTML = scanHistory
     .map((item, index) => {
       const dateStr = new Date(item.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      const engineBadge = item.engine ? ` • ${item.engine.includes('Gemini') ? 'Gemini' : item.engine.includes('ML Kit') ? 'AI Vision' : 'Tesseract'}` : '';
+      const engineBadge = item.engine ? ` • ${item.engine.includes('Gemini') ? 'Gemini' : item.engine.includes('TrOCR') ? 'TrOCR' : item.engine.includes('ML Kit') ? 'AI Vision' : 'Tesseract'}` : '';
       return `
         <div class="history-item" data-index="${index}">
           <div class="history-item-header">
